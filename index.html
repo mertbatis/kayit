@@ -64,14 +64,19 @@
   <div class="zaman" id="zaman">0:00.0</div>
   <input id="konum" type="range" min="0" max="0" step="0.1" value="0" disabled>
   <div class="satir">
-    <button id="geri" class="esit" disabled>⏪ 5 sn</button><button id="basa" class="esit" disabled>⏮ Başa</button><button id="ileri" class="esit" disabled>5 sn ⏩</button>
+    <button id="geri5" class="esit" disabled>⏪ 5</button><button id="geri2" class="esit" disabled>⏪ 2</button><button id="basa" class="esit" disabled>⏮</button><button id="ileri2" class="esit" disabled>2 ⏩</button><button id="ileri5" class="esit" disabled>5 ⏩</button>
+  </div>
+  <div class="satir" style="margin-top:8px">
+    <span class="not">Kayıttan önce beat:</span>
+    <select id="onSure" style="width:auto;padding:8px 10px"><option value="0">0 sn</option><option value="2" selected>2 sn</option><option value="4">4 sn</option></select>
+    <button id="geriAl" style="margin-left:auto" disabled>↺ Son kaydı sil</button>
   </div>
   <div class="satir" style="margin-top:10px">
     <button id="kayitBtn" class="buyuk kayit" disabled>● Kaydet</button>
     <button id="calBtn" class="buyuk" disabled>▶ Dinle</button>
   </div>
   <div id="durum" class="not"></div>
-  <div class="not" style="margin-top:6px">Kaydet'e basınca beat seçtiğin yerden başlar, sen söylersin, Durdur'a basarsın. Bölüm bölüm kaydedebilirsin; her kayıt beat'teki yerine oturur. Klavye: <kbd>Boşluk</kbd> dinle/durdur, <kbd>R</kbd> kaydet, <kbd>←</kbd><kbd>→</kbd> 5 sn, <kbd>Home</kbd> başa.</div>
+  <div class="not" style="margin-top:6px"><b>Hata yapınca:</b> Durdur → ⏪ 2 ile biraz geri git → Kaydet. Beat 2 sn önceden çalar, ses ise tam bulunduğun yerden itibaren eskisinin üstüne yazılır; öncesi korunur. Klavye: <kbd>Boşluk</kbd> dinle/durdur, <kbd>R</kbd> kaydet, <kbd>←</kbd><kbd>→</kbd> 2 sn, <kbd>Shift</kbd>+ok 5 sn, <kbd>Home</kbd> başa, <kbd>Z</kbd> son kaydı sil.</div>
 </div>
 
 <div class="kart">
@@ -249,8 +254,10 @@ function atla(s) {   // dinlerken atlarsa oradan devam eder; kayıtta atlanmaz
   konumAyarla(s);
   if (caliyordu) dinle();
 }
-$("geri").onclick = () => atla(anlikKonum() - 5);
-$("ileri").onclick = () => atla(anlikKonum() + 5);
+$("geri5").onclick = () => atla(anlikKonum() - 5);
+$("geri2").onclick = () => atla(anlikKonum() - 2);
+$("ileri2").onclick = () => atla(anlikKonum() + 2);
+$("ileri5").onclick = () => atla(anlikKonum() + 5);
 $("basa").onclick = () => atla(0);
 
 (function saat() {
@@ -272,17 +279,37 @@ function durdur() {
   if (beatBuf) konumAyarla(s >= beatBuf.duration - 0.05 ? 0 : s);
   arayuz();
 }
+// sonra alınan kayıt öncekinin üstüne yazar (punch-in); kenarlarda 20 ms geçiş
+let birlesikOnbellek = null;
+function birlesik() {
+  const kay = kayma(), anahtar = alimlar.map(a => a.id).join(",") + "|" + kay;
+  if (birlesikOnbellek && birlesikOnbellek.anahtar === anahtar) return birlesikOnbellek;
+  const sr = alimlar.length ? alimlar[0].sr : (ctx ? ctx.sampleRate : 48000);
+  let son = beatBuf ? beatBuf.duration : 0;
+  for (const a of alimlar) son = Math.max(son, a.bas + kay + a.veri.length / a.sr);
+  const out = new Float32Array(Math.ceil(son * sr)), F = Math.round(0.02 * sr);
+  for (const a of [...alimlar].sort((x, y) => x.id - y.id)) {
+    let o = Math.round((a.bas + kay) * sr), v = a.veri;
+    if (o < 0) { v = v.subarray(-o); o = 0; }
+    const n = Math.min(v.length, out.length - o);
+    for (let i = 0; i < n; i++) {
+      const w = Math.min(1, i / F, (n - 1 - i) / F);
+      out[o + i] = out[o + i] * (1 - w) + v[i] * w;
+    }
+  }
+  birlesikOnbellek = { anahtar, out, sr };
+  return birlesikOnbellek;
+}
 async function dinle() {
   if (!beatBuf) return;
   await baglam();
-  const bas = konum(), t0 = ctx.currentTime + 0.12, kay = kayma();
+  const bas = konum(), t0 = ctx.currentTime + 0.12;
   const beat = kaynakCal(beatBuf, t0, bas);
   beat.onended = () => durdur();
-  for (const a of alimlar) {
-    const gir = a.bas + kay - bas, sure = a.veri.length / a.sr;
-    if (gir + sure <= 0) continue;
-    const b = ctx.createBuffer(1, a.veri.length, a.sr); b.copyToChannel(a.veri, 0);
-    if (gir >= 0) kaynakCal(b, t0 + gir, 0); else kaynakCal(b, t0, -gir);
+  if (alimlar.length) {
+    const { out, sr } = birlesik();
+    const b = ctx.createBuffer(1, out.length, sr); b.copyToChannel(out, 0);
+    kaynakCal(b, t0, bas);
   }
   oynat = { t0, bas }; durum = "caliyor"; arayuz();
 }
@@ -295,29 +322,30 @@ $("kayitBtn").onclick = async () => {
   if (!mik) { try { await mikAc(); } catch (e) { return yaz("Önce mikrofonu aç (2. adım).", true); } }
   if (durum === "caliyor") durdur();
   await baglam();
-  const bas = konum(), t0 = ctx.currentTime + 0.35;
+  const x = konum(), bas = Math.max(0, x - (parseFloat($("onSure").value) || 0)), t0 = ctx.currentTime + 0.35;
   const bitir = toplayici();
   const beat = kaynakCal(beatBuf, t0, bas);
   beat.onended = () => { if (durum === "kayit") kayitBitir(); };
-  kayitta = { bas, t0, bitir, gec: kullanilanGecikme() };
-  oynat = { t0, bas }; durum = "kayit"; yaz("Kayıt sürüyor…"); arayuz();
+  kayitta = { x, bas, t0, bitir, gec: kullanilanGecikme() };
+  oynat = { t0, bas }; durum = "kayit"; yaz(x > bas ? "Beat çalıyor… kayıt " + sureYaz(x) + "'de başlar" : "Kayıt sürüyor…"); arayuz();
 };
 async function kayitBitir() {
   const k = kayitta; kayitta = null;
   const durdugu = anlikKonum();
   for (const s of calan) { s.onended = null; try { s.stop(); } catch (e) {} }
   calan = []; oynat = null; durum = "bos";
-  konumAyarla(k.bas);
+  konumAyarla(durdugu);
   const { ilk, veri } = k.bitir();
   arayuz();
-  if (veri.length < ctx.sampleRate * 0.5) { yaz("Kayıt çok kısa, kaydedilmedi.", true); return; }
   // mikrofon karesi f'deki ses, beat'in (bas + f/sr - t0 - gecikme) anına aittir
   let basSn = k.bas + ilk / ctx.sampleRate - k.t0 - k.gec;
   let v = veri;
-  if (basSn < 0) { v = veri.subarray(Math.round(-basSn * ctx.sampleRate)); basSn = 0; }
+  const tut = Math.max(0, k.x - 0.08);          // ön çalmadaki ses atılır, eskisi korunur
+  if (basSn < tut) { v = veri.subarray(Math.min(veri.length, Math.round((tut - basSn) * ctx.sampleRate))); basSn = tut; }
+  if (v.length < ctx.sampleRate * 0.3) { yaz("Kayıt çok kısa, kaydedilmedi.", true); return; }
   const alim = { id: Date.now(), bas: basSn, veri: new Float32Array(v), sr: ctx.sampleRate, gec: k.gec };
   alimlar.push(alim); await vtIs("alim", "readwrite", st => st.put(alim));
-  yaz("✓ Kaydedildi (" + sureYaz(k.bas) + " → " + sureYaz(durdugu) + "). Dinle'ye basıp kontrol et.");
+  yaz("✓ Kaydedildi (" + sureYaz(basSn) + " → " + sureYaz(durdugu) + "). Hata varsa ⏪ 2 ile geri gidip tekrar Kaydet; yeni kayıt eskisinin üstüne yazılır.");
   alimlariCiz(); arayuz();
 }
 
@@ -325,7 +353,8 @@ async function kayitBitir() {
 function arayuz() {
   const beatVar = !!beatBuf, bos = durum === "bos";
   $("konum").disabled = !beatVar || durum === "kayit";
-  for (const id of ["geri", "basa", "ileri"]) $(id).disabled = !beatVar || durum === "kayit";
+  for (const id of ["geri5", "geri2", "basa", "ileri2", "ileri5"]) $(id).disabled = !beatVar || durum === "kayit";
+  $("geriAl").disabled = !alimlar.length || !bos;
   $("calBtn").disabled = !beatVar || durum === "kayit";
   $("calBtn").textContent = durum === "caliyor" ? "■ Durdur" : "▶ Dinle";
   $("kayitBtn").disabled = !beatVar || durum === "caliyor";
@@ -342,8 +371,9 @@ document.addEventListener("keydown", e => {
   if (e.target.tagName === "SELECT" || e.repeat) return;
   if (e.code === "Space") { e.preventDefault(); if (durum === "kayit") kayitBitir(); else $("calBtn").click(); }
   else if (e.key === "r" || e.key === "R") { e.preventDefault(); $("kayitBtn").click(); }
-  else if (e.key === "ArrowLeft") { e.preventDefault(); $("geri").click(); }
-  else if (e.key === "ArrowRight") { e.preventDefault(); $("ileri").click(); }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); $(e.shiftKey ? "geri5" : "geri2").click(); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); $(e.shiftKey ? "ileri5" : "ileri2").click(); }
+  else if (e.key === "z" || e.key === "Z") { e.preventDefault(); $("geriAl").click(); }
   else if (e.key === "Home") { e.preventDefault(); $("basa").click(); }
 });
 
@@ -352,15 +382,26 @@ function alimlariCiz() {
   const k = $("alimlar");
   if (!alimlar.length) { k.className = "not"; k.textContent = "Henüz kayıt yok."; return; }
   k.className = ""; k.innerHTML = "";
-  alimlar.sort((x, y) => x.bas - y.bas).forEach((a, i) => {
+  const sira = [...alimlar].sort((x, y) => x.id - y.id);
+  [...alimlar].sort((x, y) => x.bas - y.bas).forEach(a => {
+    const no = sira.indexOf(a) + 1;
     const sat = document.createElement("div"); sat.className = "alim";
-    sat.innerHTML = `<div class="ad">Kayıt ${i + 1}<div class="not">${sureYaz(a.bas)} → ${sureYaz(a.bas + a.veri.length / a.sr)}</div></div>`;
-    const git = document.createElement("button"); git.textContent = "Buraya git"; git.onclick = () => atla(Math.max(0, a.bas - 2));
+    sat.innerHTML = `<div class="ad">Kayıt ${no}<div class="not">${sureYaz(a.bas)} → ${sureYaz(a.bas + a.veri.length / a.sr)}</div></div>`;
+    const git = document.createElement("button"); git.textContent = "▶ Buradan dinle";
+    git.onclick = () => { if (durum === "kayit") return; durdur(); konumAyarla(Math.max(0, a.bas - 1)); dinle(); };
     const sil = document.createElement("button"); sil.textContent = "Sil";
     sil.onclick = async () => { if (durum !== "bos" || !confirm("Bu kayıt silinsin mi?")) return; alimlar = alimlar.filter(x => x.id !== a.id); await vtIs("alim", "readwrite", st => st.delete(a.id)); alimlariCiz(); arayuz(); };
     sat.append(git, sil); k.append(sat);
   });
 }
+
+$("geriAl").onclick = async () => {
+  if (!alimlar.length || durum !== "bos") return;
+  const son = alimlar.reduce((m, a) => a.id > m.id ? a : m);
+  alimlar = alimlar.filter(a => a !== son); await vtIs("alim", "readwrite", st => st.delete(son.id));
+  konumAyarla(son.bas); alimlariCiz(); arayuz();
+  yaz("Son kayıt silindi (" + sureYaz(son.bas) + "). Oradan yeniden Kaydet'e basabilirsin.");
+};
 
 // ---------- ince ayar ----------
 const kayma = () => (parseInt($("kayma").value) || 0) / 1000;
@@ -380,15 +421,7 @@ function wav(veri, sr) {
   return new Blob([tampon], { type: "audio/wav" });
 }
 $("disaBtn").onclick = async () => {
-  const sr = alimlar[0].sr, kay = kayma();
-  let son = beatBuf ? beatBuf.duration : 0;
-  for (const a of alimlar) son = Math.max(son, a.bas + kay + a.veri.length / sr);
-  const cikti = new Float32Array(Math.ceil(son * sr));
-  for (const a of alimlar) {
-    let o = Math.round((a.bas + kay) * sr), v = a.veri;
-    if (o < 0) { v = v.subarray(-o); o = 0; }
-    for (let i = 0; i < v.length && o + i < cikti.length; i++) cikti[o + i] += v[i];
-  }
+  const kay = kayma(), { out: cikti, sr } = birlesik();
   const gecMs = Math.round((alimlar[0].gec - kay) * 1000);
   const ad = `vokal_${beatAdi}_${sr}hz_gec${gecMs}ms.wav`;
   const dosya = new File([wav(cikti, sr)], ad, { type: "audio/wav" });
