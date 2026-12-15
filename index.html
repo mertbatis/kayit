@@ -291,7 +291,8 @@ $("disaBtn").onclick = async () => {
   const gecMs = Math.round(((gecikme ?? kullanilanGecikme()) - kay) * 1000);
   const ad = `vokal_${beatAdi}_${sr}hz_gec${gecMs}ms.wav`;
   const dosya = new File([wav(cikti, sr)], ad, { type: "audio/wav" });
-  if (navigator.canShare && navigator.canShare({ files: [dosya] })) {
+  const mobil = /iPhone|iPad|Android/i.test(navigator.userAgent);
+  if (mobil && navigator.canShare && navigator.canShare({ files: [dosya] })) {
     try { await navigator.share({ files: [dosya], title: ad }); return; } catch (e) { if (e.name === "AbortError") return; }
   }
   const a = document.createElement("a"); a.href = URL.createObjectURL(dosya); a.download = ad; a.click();
