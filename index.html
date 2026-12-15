@@ -42,7 +42,7 @@
 </style>
 </head>
 <body>
-<h1>🎙️ Kayıt</h1>
+<h1>🎙️ Kayıt <span class="not" style="font-weight:400">sürüm 4</span></h1>
 
 <div class="kart">
   <h2>1 · Beat</h2>
@@ -103,6 +103,10 @@ let calan = [], oynat = null;       // oynat: {t0, bas}
 let kayitta = null;
 let dinleyici = null, tepe = 0;
 
+window.addEventListener("error", e => yaz("Hata: " + e.message + " — bunu Claude'a yaz.", true));
+window.addEventListener("unhandledrejection", e => yaz("Hata: " + (e.reason && e.reason.message || e.reason) + " — bunu Claude'a yaz.", true));
+let mesgul = false;   // çift tıklamada iki beat üst üste başlamasın
+async function kilitli(f) { if (mesgul) return; mesgul = true; try { await f(); } finally { mesgul = false; } }
 function yaz(m, uyari) { $("durum").innerHTML = uyari ? '<span class="uyari">' + m + "</span>" : m; }
 
 // ---------- IndexedDB ----------
@@ -152,7 +156,7 @@ async function mikAc(cihaz) {
   };
   mik = { akis, kaynak, dugum };
   const iz = akis.getAudioTracks()[0];
-  $("mikAd").textContent = "Açık: " + (iz.label || "varsayılan mikrofon") + (/airpods|bluetooth|hands-free/i.test(iz.label) ? " — kablosuz kulaklık mikrofonu telefon kalitesinde kaydeder." : "");
+  $("mikAd").textContent = "Açık: " + (iz.label || "varsayılan mikrofon") + (/airpods|bluetooth|hands-free|headset|kulaklık seti/i.test(iz.label) ? " ⚠️ Bu kablosuz kulaklığın mikrofonu. Windows bu mikrofonu açınca kulaklığı telefon görüşmesi moduna alır: beat boğuk/kötü duyulur, ses de kalitesiz kaydedilir. Listeden bilgisayarın kendi mikrofonunu seç, ya da kablolu kulaklık kullan." : "");
   $("mikBtn").textContent = "✓ Mikrofon açık"; $("olcBtn").disabled = false;
   const liste = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput");
   const sec = $("mikSec");
@@ -313,10 +317,11 @@ async function dinle() {
   }
   oynat = { t0, bas }; durum = "caliyor"; arayuz();
 }
-$("calBtn").onclick = () => { durum === "bos" ? dinle() : durdur(); };
+$("calBtn").onclick = () => kilitli(async () => { durum === "bos" ? await dinle() : durdur(); });
 
 // ---------- kayıt ----------
-$("kayitBtn").onclick = async () => {
+$("kayitBtn").onclick = () => kilitli(kayitBaslat);
+async function kayitBaslat() {
   if (durum === "kayit") return kayitBitir();
   if (!beatBuf) return;
   if (!mik) { try { await mikAc(); } catch (e) { return yaz("Önce mikrofonu aç (2. adım).", true); } }
@@ -328,7 +333,7 @@ $("kayitBtn").onclick = async () => {
   beat.onended = () => { if (durum === "kayit") kayitBitir(); };
   kayitta = { x, bas, t0, bitir, gec: kullanilanGecikme() };
   oynat = { t0, bas }; durum = "kayit"; yaz(x > bas ? "Beat çalıyor… kayıt " + sureYaz(x) + "'de başlar" : "Kayıt sürüyor…"); arayuz();
-};
+}
 async function kayitBitir() {
   const k = kayitta; kayitta = null;
   const durdugu = anlikKonum();
@@ -366,6 +371,7 @@ function arayuz() {
   else if (!mik && bos && !$("durum").textContent) yaz("Kaydetmek için 2. adımdan mikrofonu aç.");
 }
 
+document.addEventListener("click", e => { if (e.target.closest("button")) e.target.closest("button").blur(); });
 // ---------- klavye ----------
 document.addEventListener("keydown", e => {
   if (e.target.tagName === "SELECT" || e.repeat) return;
