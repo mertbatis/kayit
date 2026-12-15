@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Kayıt</title>
+<style>
+  :root { --bg:#0e0e12; --kart:#1a1a22; --cizgi:#2c2c38; --yazi:#ececf1; --soluk:#9a9aab; --kirmizi:#e5484d; --yesil:#3dd68c; --mavi:#5b8def; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--yazi); font:16px/1.4 -apple-system, system-ui, sans-serif; padding:16px 16px 40px; padding-top:max(16px, env(safe-area-inset-top)); }
+  h1 { font-size:22px; margin:4px 0 14px; }
+  .kart { background:var(--kart); border:1px solid var(--cizgi); border-radius:14px; padding:14px; margin-bottom:12px; }
+  .kart h2 { font-size:15px; margin:0 0 10px; color:var(--soluk); font-weight:600; }
+  button { font:inherit; border:0; border-radius:12px; padding:12px 14px; background:#2b2b38; color:var(--yazi); }
+  button:disabled { opacity:.4; }
+  .satir { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .buyuk { flex:1; font-size:18px; font-weight:600; padding:16px; }
+  .kayit { background:var(--kirmizi); }
+  .kayit.acik { animation:yan 1s infinite; }
+  @keyframes yan { 50% { opacity:.6; } }
+  .yesil { background:var(--yesil); color:#062; }
+  .mavi { background:var(--mavi); }
+  .not { color:var(--soluk); font-size:14px; }
+  input[type=range] { width:100%; }
+  .zaman { font-variant-numeric:tabular-nums; font-size:28px; font-weight:700; text-align:center; margin:6px 0; }
+  .metre { height:10px; background:#262630; border-radius:5px; overflow:hidden; margin-top:8px; }
+  .metre div { height:100%; width:0; background:var(--yesil); transition:width .05s; }
+  .alim { display:flex; align-items:center; gap:8px; padding:10px 0; border-top:1px solid var(--cizgi); }
+  .alim:first-child { border-top:0; }
+  .alim .ad { flex:1; }
+  .alim button { padding:8px 10px; font-size:14px; }
+  .uyari { color:#ffb224; }
+  label.dosya { display:block; text-align:center; padding:14px; border:1px dashed #555; border-radius:12px; }
+  label.dosya input { display:none; }
+</style>
+</head>
+<body>
+<h1>🎙️ Kayıt</h1>
+
+<div class="kart">
+  <h2>1 · Beat</h2>
+  <label class="dosya"><input id="beatDosya" type="file" accept="audio/*,.wav,.mp3,.flac,.m4a"><span id="beatAd">Beat dosyasını seç</span></label>
+</div>
+
+<div class="kart">
+  <h2>2 · Gecikme ölçümü (bir kez)</h2>
+  <div class="not">Kayıtta kullanacağın kulaklığı tak. Bir tekini telefonun <b>alt kısmına, mikrofona</b> yaklaştır, sonra Ölç'e bas. 6 tık duyacaksın.</div>
+  <div class="satir" style="margin-top:10px"><button id="olcBtn" class="mavi">Ölç</button><span id="gecikme" class="not"></span></div>
+</div>
+
+<div class="kart">
+  <h2>3 · Kayıt</h2>
+  <div class="zaman" id="zaman">0:00.0</div>
+  <input id="konum" type="range" min="0" max="0" step="0.1" value="0">
+  <div class="satir" style="justify-content:space-between">
+    <button id="geri">−5 sn</button><button id="basa">Başa</button><button id="ileri">+5 sn</button>
+  </div>
+  <div class="satir" style="margin-top:10px">
+    <button id="kayitBtn" class="buyuk kayit" disabled>● Kaydet</button>
+    <button id="calBtn" class="buyuk" disabled>▶ Dinle</button>
+  </div>
+  <div class="metre"><div id="metre"></div></div>
+  <div class="not" id="mikAd" style="margin-top:6px"></div>
+  <div class="not" style="margin-top:6px">Kaydet'e basınca beat seçtiğin yerden başlar. Kulaklıkla kaydet. Bölüm bölüm kaydedebilirsin; her kayıt beat'teki yerine oturur.</div>
+</div>
+
+<div class="kart">
+  <h2>4 · Kayıtlar</h2>
+  <div id="alimlar" class="not">Henüz kayıt yok.</div>
+</div>
+
+<div class="kart">
+  <h2>5 · Gönder</h2>
+  <div class="satir"><button id="disaBtn" class="buyuk yesil" disabled>Vokali dışa aktar</button></div>
+  <div class="not" style="margin-top:8px">Tek bir WAV çıkar: sadece senin sesin, beat'in 0:00'ından başlar. Bunu bana gönder.</div>
+  <div class="not" style="margin-top:8px">İnce ayar (gerekirse): <span id="kaymaYazi">0 ms</span></div>
+  <input id="kayma" type="range" min="-150" max="150" step="5" value="0">
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let ctx, mikAkis, mikDugum, kaydedici, beatBuf = null, beatAdi = "beat";
+let gecikme = null;                 // saniye, ölçülen gidiş-dönüş
+let alimlar = [];                   // {id, bas (beat sn), veri Float32Array, sr}
+let kayitta = null, calan = [];
+
+// ---------- IndexedDB ----------
+const vt = new Promise((ok, hata) => {
+  const r = indexedDB.open("kayit", 1);
+  r.onupgradeneeded = () => { r.result.createObjectStore("alim", { keyPath: "id" }); r.result.createObjectStore("ayar"); };
+  r.onsuccess = () => ok(r.result); r.onerror = () => hata(r.error);
+});
+async function vtIs(depo, mod, f) { const d = await vt; return new Promise((ok, hata) => { const t = d.transaction(depo, mod); const s = f(t.objectStore(depo)); t.oncomplete = () => ok(s && s.result); t.onerror = () => hata(t.error); }); }
+const ayarYaz = (k, v) => vtIs("ayar", "readwrite", s => s.put(v, k));
+const ayarOku = k => vtIs("ayar", "readonly", s => s.get(k));
+
+// ---------- ses altyapısı ----------
+const ISLEYICI = `class K extends AudioWorkletProcessor {
+  process(girdi){ const k=girdi[0]&&girdi[0][0]; if(k){ this.port.postMessage({f:currentFrame,v:k.slice(0)}); } return true; } }
+registerProcessor('kaydedici', K);`;
+
+async function sesHazirla() {
+  if (ctx) { if (ctx.state !== "running") await ctx.resume(); return; }
+  try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (e) {}
+  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive" });
+  await ctx.resume();
+  mikAkis = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+  const iz = mikAkis.getAudioTracks()[0];
+  $("mikAd").textContent = "Mikrofon: " + (iz.label || "varsayılan") + (/airpods|bluetooth|hands-free/i.test(iz.label) ? " — kablosuz kulaklık mikrofonu telefon kalitesinde kaydeder; mümkünse kablolu kulaklık kullan." : "");
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([ISLEYICI], { type: "text/javascript" })));
+  mikDugum = ctx.createMediaStreamSource(mikAkis);
+  kaydedici = new AudioWorkletNode(ctx, "kaydedici", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: "explicit" });
+  const sessiz = ctx.createGain(); sessiz.gain.value = 0;
+  mikDugum.connect(kaydedici); kaydedici.connect(sessiz); sessiz.connect(ctx.destination);
+  let tepe = 0;
+  kaydedici.port.onmessage = e => {
+    const v = e.data.v; let m = 0; for (let i = 0; i < v.length; i++) { const a = Math.abs(v[i]); if (a > m) m = a; }
+    tepe = Math.max(m, tepe * 0.9);
+    if (dinleyici) dinleyici(e.data.f, v);
+  };
+  (function ciz() { $("metre").style.width = Math.min(100, tepe * 100) + "%"; $("metre").style.background = tepe > 0.95 ? "var(--kirmizi)" : "var(--yesil)"; requestAnimationFrame(ciz); })();
+}
+let dinleyici = null;
+
+function toplayici() {   // mikrofon parçalarını kare numarasıyla topla
+  const parca = [];
+  dinleyici = (f, v) => { parca.push([f, v]); };
+  return () => { dinleyici = null; if (!parca.length) return { ilk: 0, veri: new Float32Array(0) };
+    const son = parca[parca.length - 1]; const n = son[0] + son[1].length - parca[0][0]; const veri = new Float32Array(n);
+    for (const [f, v] of parca) veri.set(v, f - parca[0][0]); return { ilk: parca[0][0], veri }; };
+}
+
+// ---------- gecikme ölçümü ----------
+$("olcBtn").onclick = async () => {
+  $("olcBtn").disabled = true; $("gecikme").textContent = "ölçülüyor…";
+  try {
+    await sesHazirla();
+    const sr = ctx.sampleRate, n = 6, ara = 0.5;
+    const tik = ctx.createBuffer(1, Math.round(sr * 0.004), sr); const d = tik.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
+    const bitir = toplayici();
+    const t0 = ctx.currentTime + 0.4;
+    for (let k = 0; k < n; k++) { const s = ctx.createBufferSource(); s.buffer = tik; s.connect(ctx.destination); s.start(t0 + k * ara); }
+    await new Promise(r => setTimeout(r, (0.4 + n * ara + 0.6) * 1000));
+    const { ilk, veri } = bitir();
+    const olcum = [];
+    for (let k = 0; k < n; k++) {
+      const a = Math.round((t0 + k * ara) * sr) - ilk, b = a + Math.round(0.45 * sr);
+      if (a < 0 || b > veri.length) continue;
+      let m = 0; for (let i = a; i < b; i++) m = Math.max(m, Math.abs(veri[i]));
+      let taban = 0; for (let i = Math.max(0, a - Math.round(0.05 * sr)); i < a; i++) taban = Math.max(taban, Math.abs(veri[i]));
+      if (m < 0.02 || m < taban * 4) continue;
+      const esik = Math.max(taban * 2, m * 0.3);
+      for (let i = a; i < b; i++) if (Math.abs(veri[i]) >= esik) { olcum.push((i - a) / sr); break; }
+    }
+    if (olcum.length < 4) throw new Error("Tıklar duyulmadı. Kulaklığı mikrofona daha yakın tut, sesi aç, tekrar dene.");
+    olcum.sort((x, y) => x - y);
+    const orta = olcum[Math.floor(olcum.length / 2)], yayilim = olcum[olcum.length - 1] - olcum[0];
+    if (yayilim > 0.02) throw new Error("Ölçümler tutarsız (" + Math.round(yayilim * 1000) + " ms fark). Sessiz ortamda tekrar dene.");
+    gecikme = orta; await ayarYaz("gecikme", gecikme);
+    gecikmeYaz();
+  } catch (e) { $("gecikme").innerHTML = '<span class="uyari">' + e.message + "</span>"; }
+  $("olcBtn").disabled = false;
+};
+function gecikmeYaz() { $("gecikme").textContent = gecikme == null ? "Ölçülmedi" : "Gecikme: " + Math.round(gecikme * 1000) + " ms ✓"; }
+function kullanilanGecikme() {
+  if (gecikme != null) return gecikme;
+  return (ctx.baseLatency || 0.01) + (ctx.outputLatency || 0.02) + 0.02;
+}
+
+// ---------- beat ----------
+$("beatDosya").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  $("beatAd").textContent = "Yükleniyor…";
+  try {
+    await sesHazirla();
+    const ham = await f.arrayBuffer();
+    beatBuf = await ctx.decodeAudioData(ham.slice(0));
+    beatAdi = f.name.replace(/\.[^.]+$/, "");
+    await ayarYaz("beat", { ad: f.name, veri: ham });
+    beatHazir(f.name);
+  } catch (err) { $("beatAd").textContent = "Açılamadı: " + err.message; }
+};
+function beatHazir(ad) {
+  $("beatAd").textContent = "✓ " + ad + " (" + sureYaz(beatBuf.duration) + ")";
+  $("konum").max = beatBuf.duration.toFixed(1);
+  $("kayitBtn").disabled = false; $("calBtn").disabled = false;
+}
+
+// ---------- zaman ----------
+function sureYaz(s) { s = Math.max(0, s); const d = Math.floor(s / 60); const r = s - d * 60; return d + ":" + (r < 10 ? "0" : "") + r.toFixed(1); }
+const konum = () => parseFloat($("konum").value) || 0;
+function konumAyarla(s) { $("konum").value = Math.min(Math.max(0, s), beatBuf ? beatBuf.duration : 0).toFixed(1); $("zaman").textContent = sureYaz(konum()); }
+$("konum").oninput = () => $("zaman").textContent = sureYaz(konum());
+$("geri").onclick = () => konumAyarla(konum() - 5);
+$("ileri").onclick = () => konumAyarla(konum() + 5);
+$("basa").onclick = () => konumAyarla(0);
+
+let saat = null;
+function saatBaslat(t0, bas) { cancelAnimationFrame(saat); const f = () => { $("zaman").textContent = sureYaz(bas + ctx.currentTime - t0); saat = requestAnimationFrame(f); }; f(); }
+function saatDur() { cancelAnimationFrame(saat); }
+
+function hepsiniDurdur() { const l = calan; calan = []; for (const s of l) { s.onended = null; try { s.stop(); } catch (e) {} } saatDur(); }
+
+// ---------- kayıt ----------
+$("kayitBtn").onclick = async () => {
+  if (kayitta) return kayitBitir();
+  await sesHazirla(); hepsiniDurdur(); $("calBtn").textContent = "▶ Dinle";
+  const bas = konum(), t0 = ctx.currentTime + 0.35;
+  const bitir = toplayici();
+  const s = ctx.createBufferSource(); s.buffer = beatBuf; s.connect(ctx.destination); s.start(t0, bas); calan.push(s);
+  s.onended = () => { if (kayitta) kayitBitir(); };
+  kayitta = { bas, t0, bitir, gec: kullanilanGecikme() };
+  $("kayitBtn").textContent = "■ Durdur"; $("kayitBtn").classList.add("acik"); $("calBtn").disabled = true;
+  saatBaslat(t0, bas);
+};
+async function kayitBitir() {
+  const k = kayitta; kayitta = null; hepsiniDurdur();
+  $("kayitBtn").textContent = "● Kaydet"; $("kayitBtn").classList.remove("acik"); $("calBtn").disabled = false;
+  const { ilk, veri } = k.bitir();
+  if (veri.length < ctx.sampleRate * 0.5) return;
+  // mikrofon karesi f'deki ses, beat'in (bas + f/sr - t0 - gecikme) anına aittir
+  let basSn = k.bas + ilk / ctx.sampleRate - k.t0 - k.gec;
+  let v = veri;
+  if (basSn < 0) { v = veri.subarray(Math.round(-basSn * ctx.sampleRate)); basSn = 0; }
+  const alim = { id: Date.now(), bas: basSn, veri: new Float32Array(v), sr: ctx.sampleRate, gec: k.gec };
+  alimlar.push(alim); await vtIs("alim", "readwrite", st => st.put(alim));
+  alimlariCiz();
+}
+
+// ---------- dinleme ----------
+$("calBtn").onclick = async () => {
+  if (calan.length) { hepsiniDurdur(); $("calBtn").textContent = "▶ Dinle"; return; }
+  await sesHazirla();
+  const bas = konum(), t0 = ctx.currentTime + 0.15, kay = kayma();
+  const s = ctx.createBufferSource(); s.buffer = beatBuf; s.connect(ctx.destination); s.start(t0, bas); calan.push(s);
+  s.onended = () => { hepsiniDurdur(); $("calBtn").textContent = "▶ Dinle"; };
+  for (const a of alimlar) {
+    const b = ctx.createBuffer(1, a.veri.length, a.sr); b.copyToChannel(a.veri, 0);
+    const src = ctx.createBufferSource(); src.buffer = b; src.connect(ctx.destination);
+    const gir = a.bas + kay - bas;
+    if (gir >= 0) src.start(t0 + gir); else if (-gir < b.duration) src.start(t0, -gir); else continue;
+    calan.push(src);
+  }
+  $("calBtn").textContent = "■ Durdur"; saatBaslat(t0, bas);
+};
+
+// ---------- liste ----------
+function alimlariCiz() {
+  const k = $("alimlar"); $("disaBtn").disabled = !alimlar.length;
+  if (!alimlar.length) { k.className = "not"; k.textContent = "Henüz kayıt yok."; return; }
+  k.className = ""; k.innerHTML = "";
+  alimlar.sort((x, y) => x.bas - y.bas).forEach((a, i) => {
+    const sat = document.createElement("div"); sat.className = "alim";
+    sat.innerHTML = `<div class="ad">Kayıt ${i + 1}<div class="not">${sureYaz(a.bas)} → ${sureYaz(a.bas + a.veri.length / a.sr)}</div></div>`;
+    const git = document.createElement("button"); git.textContent = "Buraya git"; git.onclick = () => konumAyarla(Math.max(0, a.bas - 2));
+    const sil = document.createElement("button"); sil.textContent = "Sil";
+    sil.onclick = async () => { if (!confirm("Bu kayıt silinsin mi?")) return; alimlar = alimlar.filter(x => x.id !== a.id); await vtIs("alim", "readwrite", st => st.delete(a.id)); alimlariCiz(); };
+    sat.append(git, sil); k.append(sat);
+  });
+}
+
+// ---------- ince ayar ----------
+const kayma = () => (parseInt($("kayma").value) || 0) / 1000;
+$("kayma").oninput = () => { $("kaymaYazi").textContent = $("kayma").value + " ms"; ayarYaz("kayma", $("kayma").value); };
+
+// ---------- dışa aktarma ----------
+function wav(veri, sr) {
+  const n = veri.length, tampon = new ArrayBuffer(44 + n * 3), g = new DataView(tampon);
+  const yaz = (o, s) => { for (let i = 0; i < s.length; i++) g.setUint8(o + i, s.charCodeAt(i)); };
+  yaz(0, "RIFF"); g.setUint32(4, 36 + n * 3, true); yaz(8, "WAVE"); yaz(12, "fmt "); g.setUint32(16, 16, true);
+  g.setUint16(20, 1, true); g.setUint16(22, 1, true); g.setUint32(24, sr, true); g.setUint32(28, sr * 3, true);
+  g.setUint16(32, 3, true); g.setUint16(34, 24, true); yaz(36, "data"); g.setUint32(40, n * 3, true);
+  for (let i = 0, o = 44; i < n; i++, o += 3) {
+    const x = Math.max(-1, Math.min(1, veri[i])); const t = Math.round(x * 8388607);
+    g.setUint8(o, t & 255); g.setUint8(o + 1, (t >> 8) & 255); g.setUint8(o + 2, (t >> 16) & 255);
+  }
+  return new Blob([tampon], { type: "audio/wav" });
+}
+$("disaBtn").onclick = async () => {
+  const sr = alimlar[0].sr, kay = kayma();
+  let son = beatBuf ? beatBuf.duration : 0;
+  for (const a of alimlar) son = Math.max(son, a.bas + kay + a.veri.length / sr);
+  const cikti = new Float32Array(Math.ceil(son * sr));
+  for (const a of alimlar) {
+    let o = Math.round((a.bas + kay) * sr), v = a.veri;
+    if (o < 0) { v = v.subarray(-o); o = 0; }
+    for (let i = 0; i < v.length && o + i < cikti.length; i++) cikti[o + i] += v[i];
+  }
+  const gecMs = Math.round(((gecikme ?? kullanilanGecikme()) - kay) * 1000);
+  const ad = `vokal_${beatAdi}_${sr}hz_gec${gecMs}ms.wav`;
+  const dosya = new File([wav(cikti, sr)], ad, { type: "audio/wav" });
+  if (navigator.canShare && navigator.canShare({ files: [dosya] })) {
+    try { await navigator.share({ files: [dosya], title: ad }); return; } catch (e) { if (e.name === "AbortError") return; }
+  }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(dosya); a.download = ad; a.click();
+};
+
+// ---------- açılış ----------
+(async () => {
+  gecikme = (await ayarOku("gecikme")) ?? null; gecikmeYaz();
+  const k = await ayarOku("kayma"); if (k != null) { $("kayma").value = k; $("kaymaYazi").textContent = k + " ms"; }
+  alimlar = (await vtIs("alim", "readonly", s => s.getAll())) || []; alimlariCiz();
+  const b = await ayarOku("beat");
+  if (b) {
+    $("beatAd").textContent = "Son beat: " + b.ad + " — açmak için ekrana dokun";
+    document.body.addEventListener("click", async function ilkDokunus(ev) {
+      if (beatBuf || ev.target.closest("label.dosya")) return;
+      document.body.removeEventListener("click", ilkDokunus, true);
+      try { await sesHazirla(); beatBuf = await ctx.decodeAudioData(b.veri.slice(0)); beatAdi = b.ad.replace(/\.[^.]+$/, ""); beatHazir(b.ad); } catch (e) {}
+    }, true);
+  }
+})();
+</script>
+</body>
+</html>
