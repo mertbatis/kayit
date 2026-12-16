@@ -42,7 +42,7 @@
 </style>
 </head>
 <body>
-<h1>🎙️ Kayıt <span class="not" style="font-weight:400">sürüm 4</span></h1>
+<h1>🎙️ Kayıt <span class="not" style="font-weight:400">sürüm 5</span></h1>
 
 <div class="kart">
   <h2>1 · Beat</h2>
@@ -54,6 +54,7 @@
   <div class="satir"><button id="mikBtn" class="mavi esit">Mikrofonu aç</button></div>
   <select id="mikSec" style="display:none;margin-top:8px"></select>
   <div class="metre"><div id="metre"></div></div>
+  <div class="not" id="seviye" style="margin-top:4px"></div>
   <div class="not" id="mikAd" style="margin-top:6px">Kaydetmeden önce mikrofonu aç. Konuşunca yeşil çubuk oynamalı.</div>
   <div style="margin-top:12px" class="not"><b>Gecikme ölçümü (bir kez):</b> kulaklığı tak, bir tekini mikrofona yaklaştır, Ölç'e bas. 6 tık duyacaksın.</div>
   <div class="satir" style="margin-top:8px"><button id="olcBtn" disabled>Ölç</button><span id="gecikme" class="not"></span></div>
@@ -171,7 +172,23 @@ $("mikBtn").onclick = async () => {
   catch (e) { yaz("Mikrofon açılamadı: " + (e.name === "NotAllowedError" ? "izin verilmedi. Adres çubuğundaki kilit simgesinden mikrofona izin ver." : e.message), true); }
 };
 $("mikSec").onchange = async () => { try { await mikAc($("mikSec").value); ayarYaz("mik", $("mikSec").value); } catch (e) { yaz("Bu mikrofon açılamadı: " + e.message, true); } };
-(function metreCiz() { $("metre").style.width = Math.min(100, tepe * 100) + "%"; $("metre").style.background = tepe > 0.95 ? "var(--kirmizi)" : "var(--yesil)"; requestAnimationFrame(metreCiz); })();
+// Seviye: dB ölçeği (-60..0). Konuşurken son 2 sn'nin tepesine göre karar: kısık / iyi / fazla.
+let tutTepe = 0, tutZaman = 0;
+(function metreCiz() {
+  const dbv = tepe > 1e-5 ? 20 * Math.log10(tepe) : -100;
+  $("metre").style.width = Math.max(0, Math.min(100, (dbv + 60) / 60 * 100)) + "%";
+  $("metre").style.background = dbv > -3 ? "var(--kirmizi)" : dbv > -24 ? "var(--yesil)" : "#d9a400";
+  const simdi = performance.now();
+  if (tepe > tutTepe || simdi - tutZaman > 2000) { tutTepe = tepe; tutZaman = simdi; }
+  const t = tutTepe > 1e-5 ? 20 * Math.log10(tutTepe) : -100, k = $("seviye");
+  if (k && mik) {
+    if (t < -45) k.innerHTML = "Seviye: sessiz";
+    else if (t < -24) k.innerHTML = `<span class="uyari">Seviye ${t.toFixed(0)} dB: ÇOK KISIK. Mikrofona 10-15 cm yaklaş ya da Windows'ta mikrofon seviyesini artır (Ayarlar → Ses → Giriş → Ses düzeyi 80-100). Hedef: konuşurken -18 ile -6 arası.</span>`;
+    else if (t > -3) k.innerHTML = `<span class="uyari">Seviye ${t.toFixed(0)} dB: ÇOK YÜKSEK, ses patlıyor. Biraz uzaklaş ya da mikrofon seviyesini düşür.</span>`;
+    else k.innerHTML = `Seviye ${t.toFixed(0)} dB: <b style="color:var(--yesil)">iyi</b>`;
+  }
+  requestAnimationFrame(metreCiz);
+})();
 
 function toplayici() {
   const parca = [];
@@ -350,7 +367,11 @@ async function kayitBitir() {
   if (v.length < ctx.sampleRate * 0.3) { yaz("Kayıt çok kısa, kaydedilmedi.", true); return; }
   const alim = { id: Date.now(), bas: basSn, veri: new Float32Array(v), sr: ctx.sampleRate, gec: k.gec };
   alimlar.push(alim); await vtIs("alim", "readwrite", st => st.put(alim));
-  yaz("✓ Kaydedildi (" + sureYaz(basSn) + " → " + sureYaz(durdugu) + "). Hata varsa ⏪ 2 ile geri gidip tekrar Kaydet; yeni kayıt eskisinin üstüne yazılır.");
+  let tp = 0; for (let i = 0; i < alim.veri.length; i++) { const q = Math.abs(alim.veri[i]); if (q > tp) tp = q; }
+  const tdb = 20 * Math.log10(tp + 1e-9);
+  const sev = tdb < -24 ? ` <span class="uyari">⚠️ Bu kayıt çok kısık (tepe ${tdb.toFixed(0)} dB, olması gereken -12 civarı). Kısık kayıt yükseltilince cızırtı ve oda sesi de yükselir; mix ne yaparsa yapsın ses kalitesiz çıkar. Mikrofona yaklaşıp tekrar kaydet.</span>`
+            : tdb > -1 ? ` <span class="uyari">⚠️ Ses patlamış (tepe ${tdb.toFixed(1)} dB). Biraz uzaklaşıp tekrar kaydet.</span>` : ` Seviye iyi (tepe ${tdb.toFixed(0)} dB).`;
+  yaz("✓ Kaydedildi (" + sureYaz(basSn) + " → " + sureYaz(durdugu) + "). Hata varsa ⏪ 2 ile geri gidip tekrar Kaydet; yeni kayıt eskisinin üstüne yazılır." + sev);
   alimlariCiz(); arayuz();
 }
 
